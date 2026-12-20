@@ -66,14 +66,16 @@ Displays the current message expiration settings for the room.
 Only users with permission to redact messages in a room can set message expiration times. This is determined by the
 room's power levels, with redaction permission typically requiring a power level of 50 or higher.
 
-## Supported Message Types
+## Tracked Events
 
-The bot will track and expire the following message types:
-- Text messages
-- Notices
-- Emotes
-- Files
-- Images
-- Videos 
+In rooms with expiration enabled, the bot tracks and expires:
+- All `m.room.message` events (text, notices, emotes, files, images, audio/voice, video, location, and any other msgtype)
 - Stickers
-- Location (untested)
+- Reactions
+- Encrypted events (`m.room.encrypted`)
+
+## Privacy
+
+The bot stores only each event's ID, room ID, and `origin_server_ts`. It never fetches, stores, or logs message
+content. Expiry is calculated from the timestamp recorded when the event was received, so changing a room's
+expiration time applies to already-tracked messages too.

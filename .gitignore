@@ -1,0 +1,5 @@
+__pycache__/
+*.pyc
+*.mbp
+bot.db
+config.yaml

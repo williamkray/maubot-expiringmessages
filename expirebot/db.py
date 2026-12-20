@@ -1,3 +1,5 @@
+import time
+
 from mautrix.util.async_db import UpgradeTable, Scheme, Connection
 
 upgrade_table = UpgradeTable()
@@ -29,9 +31,23 @@ async def upgrade_v1(conn: Connection) -> None:
 
 @upgrade_table.register(description="Add index for faster room lookups")
 async def upgrade_v2(conn: Connection) -> None:
-    # Check if index exists first (SQLite doesn't support IF NOT EXISTS for indexes)
-    try:
-        await conn.execute("CREATE INDEX idx_events_room_id ON events(room_id)")
-    except Exception:
-        # Index might already exist, that's fine
-        pass
+    # v1 already creates this index. IF NOT EXISTS (supported by SQLite and Postgres) keeps this a
+    # no-op; swallowing the error instead would leave Postgres' transaction aborted.
+    await conn.execute("CREATE INDEX IF NOT EXISTS idx_events_room_id ON events(room_id)")
+
+
+@upgrade_table.register(description="Store event timestamps and retry counts; widen expiry to BIGINT")
+async def upgrade_v3(conn: Connection, scheme: Scheme) -> None:
+    # Track the event's origin_server_ts at ingest time so the expirer never has to fetch the
+    # event (and therefore its content) back from the homeserver.
+    await conn.execute("ALTER TABLE events ADD COLUMN ts BIGINT")
+    await conn.execute("ALTER TABLE events ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0")
+    # Rows tracked before this upgrade have no known timestamp. Rather than fetching each event
+    # to find out, treat them as sent now: they expire at most one expiry period late.
+    await conn.execute(
+        "UPDATE events SET ts = $1 WHERE ts IS NULL", int(time.time() * 1000)
+    )
+    await conn.execute("CREATE INDEX idx_events_ts ON events(ts)")
+    if scheme != Scheme.SQLITE:
+        # INTEGER is int4 on Postgres, which overflows for expiry times over ~24.8 days.
+        await conn.execute("ALTER TABLE room_expiry_times ALTER COLUMN expiry_msec TYPE BIGINT")
